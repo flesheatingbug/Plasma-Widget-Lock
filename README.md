@@ -8,6 +8,18 @@ and typing into it all work as before. Choose **Unlock Position** to free it aga
 
 While the desktop is in Edit Mode, locked widgets show a small lock badge.
 
+## Turning it on and off
+
+Open **System Settings > Window Management > KWin Scripts** and tick or untick
+**Widget Lock**, then press Apply.
+
+- **On** (the default): the Lock/Unlock entry is in widget menus and locked
+  widgets stay put.
+- **Off**: the menu entry is hidden and every widget can be moved again. Which
+  widgets you had locked is remembered, so switching back on re-locks them.
+
+The switch takes effect straight away and is remembered across reboots.
+
 ## Install (CachyOS / Arch, Plasma 6)
 
 ```sh
@@ -17,8 +29,9 @@ cd plasma-widget-lock
 ```
 
 No root needed. `install` copies the files into `~/.local/share/plasma-widget-lock/`,
-adds `widget-lock` to `~/.local/bin/`, builds the desktop override, and restarts
-plasmashell (your windows stay open).
+adds `widget-lock` to `~/.local/bin/`, builds the desktop override, installs the
+**Widget Lock** KWin script (the on/off switch), and restarts plasmashell (your
+windows stay open).
 
 Other commands:
 
@@ -28,11 +41,16 @@ widget-lock sync        # rebuild after a Plasma update (also runs at every logi
 widget-lock uninstall   # remove everything and restart plasmashell
 ```
 
-## Why not a KWin script?
+## Why isn't it only a KWin script?
 
 KWin scripts only see windows. Desktop widgets live inside plasmashell, and
 their right-click menu is built by the desktop containment, so a KWin script
-can't add a menu entry or stop a widget from moving.
+can't add a menu entry or stop a widget from moving. The locking itself is
+done in the desktop (below). The **Widget Lock** KWin script is just the
+switch: when KWin loads or unloads it, it tells plasmashell over D-Bus to turn
+locking on or off. Plasmashell also reads the switch's saved state from
+`kwinrc` when it starts and whenever you right-click a widget, so it is
+correct after a reboot whichever of the two starts first.
 
 ## How it works
 
@@ -42,7 +60,8 @@ containment (`org.kde.desktopcontainment`) there and makes two small additions:
 
 1. `contents/ui/main.qml` gets one line inside the per-widget container:
    `WidgetLock { container: appletContainer }`.
-2. `contents/config/main.xml` gets a `lockedWidgets` setting (a list of widget ids).
+2. `contents/config/main.xml` gets a `lockedWidgets` setting (a list of widget ids)
+   and a `lockActive` setting (the on/off switch).
 
 `qml/WidgetLock.qml` does the rest. For each widget it adds a Lock/Unlock action
 to that widget's own right-click actions (and re-adds it right before every menu
@@ -74,7 +93,7 @@ python3 tests/run_tests.py
 
 This runs `WidgetLock.qml` against stand-ins for the Plasma types it touches
 (menu entry added once and kept, per-widget lock state, edit-mode switch and
-restore, config pruning). The install script has been checked against the stock
+restore, config pruning, and the on/off switch). The install script has been checked against the stock
 desktop files from Plasma 6.0, 6.3 and current master. It has not been run
 inside a live Plasma session yet.
 
