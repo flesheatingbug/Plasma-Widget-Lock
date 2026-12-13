@@ -1,0 +1,83 @@
+# Plasma Widget Lock
+
+Right-click any widget on your KDE Plasma 6 desktop and choose **Lock Position**.
+That widget can no longer be dragged or resized, not by press-and-hold and not
+in Edit Mode. Every other widget stays movable, and nothing else about the
+locked widget changes: its own right-click entries, Configure, Remove, clicking
+and typing into it all work as before. Choose **Unlock Position** to free it again.
+
+While the desktop is in Edit Mode, locked widgets show a small lock badge.
+
+## Install (CachyOS / Arch, Plasma 6)
+
+```sh
+git clone https://github.com/flesheatingbug/Plasma-Widget-Lock.git plasma-widget-lock
+cd plasma-widget-lock
+./widget-lock install
+```
+
+No root needed. `install` copies the files into `~/.local/share/plasma-widget-lock/`,
+adds `widget-lock` to `~/.local/bin/`, builds the desktop override, and restarts
+plasmashell (your windows stay open).
+
+Other commands:
+
+```sh
+widget-lock status      # what is installed, and whether it's up to date
+widget-lock sync        # rebuild after a Plasma update (also runs at every login)
+widget-lock uninstall   # remove everything and restart plasmashell
+```
+
+## Why not a KWin script?
+
+KWin scripts only see windows. Desktop widgets live inside plasmashell, and
+their right-click menu is built by the desktop containment, so a KWin script
+can't add a menu entry or stop a widget from moving.
+
+## How it works
+
+Plasma loads a plasmoid package from `~/.local/share/plasma/plasmoids/` in
+preference to the system copy. `widget-lock` copies the stock desktop
+containment (`org.kde.desktopcontainment`) there and makes two small additions:
+
+1. `contents/ui/main.qml` gets one line inside the per-widget container:
+   `WidgetLock { container: appletContainer }`.
+2. `contents/config/main.xml` gets a `lockedWidgets` setting (a list of widget ids).
+
+`qml/WidgetLock.qml` does the rest. For each widget it adds a Lock/Unlock action
+to that widget's own right-click actions (and re-adds it right before every menu
+opens, in case the widget rebuilt its list). When a widget is locked it sets the
+container's `editModeCondition` to `Locked`, which is the same switch Plasma uses
+when you lock all widgets at once, but for that one container only. Unlocking
+restores Plasma's own rule.
+
+Lock state is saved in the desktop's config, so it survives restarts.
+
+### Plasma updates
+
+The override is always rebuilt from the system files, never shipped as a fixed
+copy. A small hook in `~/.config/plasma-workspace/env/` runs `widget-lock sync`
+at every login, before plasmashell starts, so after a Plasma update you get the
+new desktop code with the lock added back. If a future Plasma version changes the
+files so much that the two additions no longer fit, `sync` removes the override
+and you get the normal desktop back (without locking) instead of a broken one.
+
+After updating Plasma without logging out, run `widget-lock sync` and restart
+plasmashell (`systemctl --user restart plasma-plasmashell`).
+
+## Tests
+
+```sh
+pip install PySide6-Essentials
+python3 tests/run_tests.py
+```
+
+This runs `WidgetLock.qml` against stand-ins for the Plasma types it touches
+(menu entry added once and kept, per-widget lock state, edit-mode switch and
+restore, config pruning). The install script has been checked against the stock
+desktop files from Plasma 6.0, 6.3 and current master. It has not been run
+inside a live Plasma session yet.
+
+## License
+
+GPL-2.0-or-later, same as the Plasma desktop containment it extends.
