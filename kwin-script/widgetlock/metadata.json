@@ -1,0 +1,21 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Plasma Widget Lock"
+            }
+        ],
+        "Category": "Desktop",
+        "Description": "Turns the per-widget \"Lock Position\" entry in desktop widget menus on or off. Locked widgets stay put while this is enabled.",
+        "EnabledByDefault": true,
+        "Icon": "object-locked",
+        "Id": "widgetlock",
+        "License": "GPL-2.0+",
+        "Name": "Widget Lock",
+        "Version": "1.0",
+        "Website": "https://github.com/flesheatingbug/Plasma-Widget-Lock"
+    },
+    "X-Plasma-API": "declarativescript",
+    "X-Plasma-MainScript": "ui/main.qml"
+}

@@ -19,6 +19,7 @@ import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.private.containmentlayoutmanager as ContainmentLayoutManager
+import org.kde.plasma.plasma5support as P5Support
 
 Item {
     id: widgetLock
@@ -33,7 +34,14 @@ Item {
     // Lock state lives in the desktop containment's own config
     // (key "lockedWidgets", a list of widget ids), so it survives restarts.
     readonly property var lockedIds: Plasmoid.configuration.lockedWidgets || []
-    readonly property bool locked: appletKey !== "" && lockedIds.indexOf(appletKey) !== -1
+
+    // Master switch: the "Widget Lock" entry in System Settings > KWin Scripts.
+    // The KWin script sets "lockActive" live over D-Bus when it is enabled or
+    // disabled; we also read KWin's saved state ourselves at startup and on
+    // every right-click, so it is right even when plasmashell starts late.
+    readonly property bool active: Plasmoid.configuration.lockActive !== false
+
+    readonly property bool locked: active && appletKey !== "" && lockedIds.indexOf(appletKey) !== -1
 
     // Only used for the visual badge.
     parent: container
@@ -84,12 +92,41 @@ Item {
     }
 
     onAppletObjectChanged: ensureMenuEntry()
-    Component.onCompleted: ensureMenuEntry()
+    Component.onCompleted: {
+        ensureMenuEntry();
+        kwinSwitch.refresh();
+    }
 
     Connections {
         target: widgetLock.appletObject
         function onContextualActionsAboutToShow(): void {
             widgetLock.ensureMenuEntry();
+            kwinSwitch.refresh();
+        }
+    }
+
+    // Reads [Plugins] widgetlockEnabled from kwinrc (missing = enabled, the
+    // script's default). If kreadconfig6 isn't there, nothing changes.
+    P5Support.DataSource {
+        id: kwinSwitch
+        engine: "executable"
+        readonly property string command: "kreadconfig6 --file kwinrc --group Plugins --key widgetlockEnabled --default true"
+
+        function refresh(): void {
+            if (connectedSources.indexOf(command) === -1) {
+                connectSource(command);
+            }
+        }
+
+        onNewData: (source, data) => {
+            disconnectSource(source);
+            if (data["exit code"] !== 0) {
+                return;
+            }
+            const enabled = String(data["stdout"]).trim().toLowerCase() !== "false";
+            if ((Plasmoid.configuration.lockActive !== false) !== enabled) {
+                Plasmoid.configuration.lockActive = enabled;
+            }
         }
     }
 
@@ -97,6 +134,7 @@ Item {
         id: lockAction
         text: widgetLock.locked ? i18nc("@action:inmenu", "Unlock Position") : i18nc("@action:inmenu", "Lock Position")
         icon.name: widgetLock.locked ? "object-unlocked" : "object-locked"
+        visible: widgetLock.active
         onTriggered: widgetLock.setLocked(!widgetLock.locked)
     }
 

@@ -2,6 +2,7 @@ import QtQuick
 import org.kde.plasma.plasmoid
 import org.kde.plasma.private.containmentlayoutmanager as CLM
 import Fake
+import org.kde.plasma.plasma5support as P5Support
 import "../qml"
 
 // Exercises WidgetLock.qml against stand-ins for the Plasma types it uses.
@@ -41,7 +42,20 @@ Item {
         WidgetLock { id: lockB; container: containerB }
     }
 
-    Component.onCompleted: {
+    Timer { running: true; interval: 0; onTriggered: root.runAll() }
+
+    function runAll() {
+        try {
+            runTests();
+        } catch (e) {
+            console.log("FAIL exception:", e, e.stack);
+            failures++;
+        }
+        console.log(failures === 0 ? "ALL PASSED" : failures + " FAILED");
+        Qt.exit(failures === 0 ? 0 : 1);
+    }
+
+    function runTests() {
         appletA.id = 5;
         appletB.id = 7;
         Plasmoid.applets = [appletA, appletB];
@@ -82,8 +96,26 @@ Item {
         appletA.contextualActionsAboutToShow();
         check(countLock(appletA.contextualActions) === 1, "entry not duplicated");
 
-        console.log(failures === 0 ? "ALL PASSED" : failures + " FAILED");
-        Qt.exit(failures === 0 ? 0 : 1);
+        // On/off switch (KWin Scripts > Widget Lock).
+        check(P5Support.Registry.sources.length === 2, "each widget asks KWin's saved switch state at startup");
+        check(P5Support.Registry.sources[0].connectedSources[0].indexOf("widgetlockEnabled") !== -1, "reads kwinrc widgetlockEnabled");
+        P5Support.Registry.sources[0].finish("true\n", 0);
+        check(Plasmoid.configuration.lockActive === true, "switch on: stays on");
+        P5Support.Registry.sources[0].finish("", 0); // nothing pending: no-op
+        P5Support.Registry.sources[1].finish("false\n", 0);
+        check(Plasmoid.configuration.lockActive === false, "switch off in kwinrc: lock turned off");
+        check(!lockB.locked, "switched off: B no longer locked");
+        check(containerB.editModeCondition === CLM.ItemContainer.AfterPressAndHold, "switched off: B movable again");
+        check(findLock(appletB.contextualActions).visible === false, "switched off: menu entry hidden");
+        check(JSON.stringify(Plasmoid.configuration.lockedWidgets) === '["7"]', "switched off: saved locks kept");
+        Plasmoid.configuration.lockActive = true; // what the KWin script pushes when re-enabled
+        check(lockB.locked && containerB.editModeCondition === CLM.ItemContainer.Locked, "switched back on: B locked again");
+        check(findLock(appletB.contextualActions).visible === true, "switched back on: menu entry back");
+        appletB.contextualActionsAboutToShow();
+        const pending = P5Support.Registry.sources.filter(d => d.connectedSources.length === 1);
+        check(pending.length === 1, "right-click re-checks the switch");
+        pending[0].finish("oops", 1);
+        check(Plasmoid.configuration.lockActive === true, "failed read changes nothing");
     }
     OwnAction { id: ownAction2; text: "Rebuilt own action" }
 }

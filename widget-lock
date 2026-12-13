@@ -22,6 +22,8 @@ STAMP_FILE="$OVERRIDE_DIR/.widget-lock-stamp"
 ENV_HOOK="$CONFIG_HOME/plasma-workspace/env/plasma-widget-lock.sh"
 BIN_LINK="$HOME/.local/bin/widget-lock"
 MARKER="// plasma-widget-lock"
+KWIN_SCRIPT_ID="widgetlock"
+KWIN_SCRIPT_DIR="$DATA_HOME/kwin/scripts/$KWIN_SCRIPT_ID"
 
 QUIET=0
 log() { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
@@ -88,11 +90,15 @@ patch_main_xml() {
             print "      <label>Ids of widgets whose position is locked (plasma-widget-lock)</label>"
             print "      <default></default>"
             print "    </entry>"
+            print "    <entry name=\"lockActive\" type=\"Bool\">"
+            print "      <label>Whether widget locking is switched on (plasma-widget-lock)</label>"
+            print "      <default>true</default>"
+            print "    </entry>"
             done = 1
         }
         { print }
     ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-    grep -q 'name="lockedWidgets"' "$f"
+    grep -q 'name="lockedWidgets"' "$f" && grep -q 'name="lockActive"' "$f"
 }
 
 remove_override() {
@@ -142,6 +148,28 @@ cmd_sync() {
     echo updated
 }
 
+kwin_scripting() { # method [string arg]
+    command -v dbus-send >/dev/null 2>&1 || return 0
+    if [ $# -gt 1 ]; then
+        dbus-send --session --print-reply --dest=org.kde.KWin /Scripting "org.kde.kwin.Scripting.$1" "string:$2" >/dev/null 2>&1 || true
+    else
+        dbus-send --session --print-reply --dest=org.kde.KWin /Scripting "org.kde.kwin.Scripting.$1" >/dev/null 2>&1 || true
+    fi
+}
+
+# The "Widget Lock" on/off switch in System Settings > KWin Scripts.
+install_kwin_script() {
+    local src="$1"
+    [ -d "$src" ] || { err "KWin script files not found at $src"; return 1; }
+    kwin_scripting unloadScript "$KWIN_SCRIPT_ID"
+    sleep 1 # KWin removes an unloaded script on its next event loop pass
+    rm -rf "$KWIN_SCRIPT_DIR"
+    mkdir -p "$(dirname "$KWIN_SCRIPT_DIR")"
+    cp -r "$src" "$KWIN_SCRIPT_DIR"
+    # Load it now if it is enabled (it is by default), so no re-login is needed.
+    kwin_scripting start
+}
+
 restart_plasmashell() {
     log "Restarting plasmashell..."
     if systemctl --user is-active --quiet plasma-plasmashell.service 2>/dev/null; then
@@ -164,8 +192,11 @@ cmd_install() {
         mkdir -p "$SHARE_DIR/qml"
         cp "$here/widget-lock" "$SHARE_DIR/widget-lock"
         cp "$here/qml/WidgetLock.qml" "$SHARE_DIR/qml/WidgetLock.qml"
+        rm -rf "$SHARE_DIR/kwin-script"
+        cp -r "$here/kwin-script" "$SHARE_DIR/kwin-script"
         chmod +x "$SHARE_DIR/widget-lock"
     fi
+    install_kwin_script "$SHARE_DIR/kwin-script/$KWIN_SCRIPT_ID"
     mkdir -p "$(dirname "$BIN_LINK")"
     ln -sf "$SHARE_DIR/widget-lock" "$BIN_LINK"
 
@@ -179,10 +210,13 @@ HOOK
 
     cmd_sync 1 >/dev/null
     log "Installed. Right-click any desktop widget and choose \"Lock Position\"."
+    log "Turn locking on/off in System Settings > Window Management > KWin Scripts > Widget Lock."
     [ "${NO_RESTART:-0}" = 1 ] || restart_plasmashell
 }
 
 cmd_uninstall() {
+    kwin_scripting unloadScript "$KWIN_SCRIPT_ID"
+    rm -rf "$KWIN_SCRIPT_DIR"
     remove_override
     rm -f "$ENV_HOOK" "$BIN_LINK"
     rm -rf "$SHARE_DIR"
@@ -206,7 +240,14 @@ cmd_status() {
     else
         echo "override: not installed"
     fi
-    [ -f "$ENV_HOOK" ] && echo "login hook: $ENV_HOOK" || echo "login hook: missing"
+    if [ -f "$ENV_HOOK" ]; then echo "login hook: $ENV_HOOK"; else echo "login hook: missing"; fi
+    if [ -f "$KWIN_SCRIPT_DIR/metadata.json" ]; then
+        local on
+        on="$(kreadconfig6 --file kwinrc --group Plugins --key "${KWIN_SCRIPT_ID}Enabled" --default true 2>/dev/null || echo unknown)"
+        echo "KWin Scripts switch: installed, enabled=$on"
+    else
+        echo "KWin Scripts switch: not installed"
+    fi
 }
 
 usage() {
