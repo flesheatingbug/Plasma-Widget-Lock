@@ -90,6 +90,10 @@ patch_main_xml() {
             print "      <label>Ids of widgets whose position is locked (plasma-widget-lock)</label>"
             print "      <default></default>"
             print "    </entry>"
+            print "    <entry name=\"lockedPositions\" type=\"String\">"
+            print "      <label>Pinned positions of locked widgets, JSON (plasma-widget-lock)</label>"
+            print "      <default>{}</default>"
+            print "    </entry>"
             print "    <entry name=\"lockActive\" type=\"Bool\">"
             print "      <label>Whether widget locking is switched on (plasma-widget-lock)</label>"
             print "      <default>true</default>"
@@ -98,7 +102,7 @@ patch_main_xml() {
         }
         { print }
     ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-    grep -q 'name="lockedWidgets"' "$f" && grep -q 'name="lockActive"' "$f"
+    grep -q 'name="lockedWidgets"' "$f" && grep -q 'name="lockActive"' "$f" && grep -q 'name="lockedPositions"' "$f"
 }
 
 remove_override() {
