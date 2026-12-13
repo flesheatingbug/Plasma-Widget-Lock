@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# Plasma Widget Lock: per-widget "Lock Position" in the desktop right-click menu.
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# How it works: Plasma lets a user-local copy of a plasmoid package override
+# the system one. This script copies the stock desktop containment
+# (org.kde.desktopcontainment) into ~/.local/share/plasma/plasmoids/, adds
+# WidgetLock.qml, and makes two small insertions (one line in main.qml, one
+# config entry in main.xml). The copy is rebuilt from the system files
+# whenever Plasma is updated (checked at every login), so it never goes stale.
+# If the stock files ever change so much that the insertions no longer fit,
+# the override is removed and Plasma falls back to the normal desktop.
+
+set -euo pipefail
+
+PKG_ID="org.kde.desktopcontainment"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+SHARE_DIR="$DATA_HOME/plasma-widget-lock"          # where our files live after install
+OVERRIDE_DIR="$DATA_HOME/plasma/plasmoids/$PKG_ID"  # the user-local override
+STAMP_FILE="$OVERRIDE_DIR/.widget-lock-stamp"
+ENV_HOOK="$CONFIG_HOME/plasma-workspace/env/plasma-widget-lock.sh"
+BIN_LINK="$HOME/.local/bin/widget-lock"
+MARKER="// plasma-widget-lock"
+
+QUIET=0
+log() { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
+err() { printf 'widget-lock: %s\n' "$*" >&2; }
+
+script_dir() { cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd; }
+
+find_system_pkg() {
+    local IFS=: d
+    for d in ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
+        [ -n "$d" ] || continue
+        if [ -f "$d/plasma/plasmoids/$PKG_ID/contents/ui/main.qml" ]; then
+            printf '%s\n' "$d/plasma/plasmoids/$PKG_ID"
+            return 0
+        fi
+    done
+    return 1
+}
+
+find_widgetlock_qml() {
+    local here
+    here="$(script_dir)"
+    for f in "$here/qml/WidgetLock.qml" "$SHARE_DIR/qml/WidgetLock.qml"; do
+        [ -f "$f" ] && { printf '%s\n' "$f"; return 0; }
+    done
+    return 1
+}
+
+compute_stamp() { # system pkg dir, WidgetLock.qml
+    { find "$1" -type f -print0 | sort -z | xargs -0 sha256sum; sha256sum "$2"; } \
+        | sed 's#  .*/#  #' | sha256sum | cut -d' ' -f1
+}
+
+# Insert "WidgetLock { container: appletContainer }" right after the line
+# "id: appletContainer" in main.qml. Exactly one match is required.
+patch_main_qml() {
+    local f="$1" n
+    n=$(grep -cE '^[[:space:]]*id:[[:space:]]*appletContainer[[:space:]]*;?[[:space:]]*$' "$f" || true)
+    if [ "$n" != 1 ]; then
+        err "expected one 'id: appletContainer' in main.qml, found $n"
+        return 1
+    fi
+    awk -v marker="$MARKER" '
+        { print }
+        /^[[:space:]]*id:[[:space:]]*appletContainer[[:space:]]*;?[[:space:]]*$/ {
+            match($0, /^[[:space:]]*/)
+            indent = substr($0, 1, RLENGTH)
+            print indent "WidgetLock { container: appletContainer } " marker
+        }
+    ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+    grep -q "WidgetLock { container: appletContainer }" "$f"
+}
+
+# Add the lockedWidgets entry to the first config group in main.xml.
+patch_main_xml() {
+    local f="$1"
+    if ! grep -q '</group>' "$f"; then
+        err "no </group> in main.xml"
+        return 1
+    fi
+    awk '
+        !done && /<\/group>/ {
+            print "    <entry name=\"lockedWidgets\" type=\"StringList\">"
+            print "      <label>Ids of widgets whose position is locked (plasma-widget-lock)</label>"
+            print "      <default></default>"
+            print "    </entry>"
+            done = 1
+        }
+        { print }
+    ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+    grep -q 'name="lockedWidgets"' "$f"
+}
+
+remove_override() {
+    if [ -f "$STAMP_FILE" ]; then
+        rm -rf "$OVERRIDE_DIR"
+    elif [ -e "$OVERRIDE_DIR" ]; then
+        err "$OVERRIDE_DIR exists but was not made by widget-lock; leaving it alone"
+        return 1
+    fi
+}
+
+# Rebuild the override if the system package or WidgetLock.qml changed.
+# Prints "updated" / "unchanged" on success.
+cmd_sync() {
+    local force="${1:-0}" sys qml stamp tmp
+    sys="$(find_system_pkg)" || { err "stock $PKG_ID package not found (is plasma-desktop installed?)"; return 1; }
+    qml="$(find_widgetlock_qml)" || { err "WidgetLock.qml not found; reinstall widget-lock"; return 1; }
+    stamp="$(compute_stamp "$sys" "$qml")"
+
+    if [ -e "$OVERRIDE_DIR" ] && [ ! -f "$STAMP_FILE" ]; then
+        err "$OVERRIDE_DIR already exists and was not made by widget-lock."
+        err "Move it away first if you want to use widget-lock."
+        return 1
+    fi
+    if [ "$force" != 1 ] && [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE")" = "$stamp" ]; then
+        echo unchanged
+        return 0
+    fi
+
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/widget-lock.XXXXXX")"
+    cp -a "$sys" "$tmp/pkg"
+    chmod -R u+w "$tmp/pkg"
+    cp "$qml" "$tmp/pkg/contents/ui/WidgetLock.qml"
+    if ! patch_main_qml "$tmp/pkg/contents/ui/main.qml" || ! patch_main_xml "$tmp/pkg/contents/config/main.xml"; then
+        err "this Plasma version's desktop files don't match what widget-lock expects."
+        err "Removing the override so the normal desktop is used. Please report this."
+        remove_override || true
+        rm -rf "$tmp"
+        return 1
+    fi
+    printf '%s\n' "$stamp" > "$tmp/pkg/.widget-lock-stamp"
+
+    mkdir -p "$(dirname "$OVERRIDE_DIR")"
+    rm -rf "$OVERRIDE_DIR"
+    mv "$tmp/pkg" "$OVERRIDE_DIR"
+    rm -rf "$tmp"
+    echo updated
+}
+
+restart_plasmashell() {
+    log "Restarting plasmashell..."
+    if systemctl --user is-active --quiet plasma-plasmashell.service 2>/dev/null; then
+        systemctl --user restart plasma-plasmashell.service
+    elif command -v kquitapp6 >/dev/null 2>&1; then
+        kquitapp6 plasmashell >/dev/null 2>&1 || true
+        sleep 1
+        (setsid plasmashell >/dev/null 2>&1 &)
+    else
+        log "Couldn't restart plasmashell automatically; log out and back in."
+    fi
+}
+
+cmd_install() {
+    local here
+    here="$(script_dir)"
+    [ -f "$here/qml/WidgetLock.qml" ] || { err "run install from the project folder"; return 1; }
+
+    if [ "$here" != "$SHARE_DIR" ]; then
+        mkdir -p "$SHARE_DIR/qml"
+        cp "$here/widget-lock" "$SHARE_DIR/widget-lock"
+        cp "$here/qml/WidgetLock.qml" "$SHARE_DIR/qml/WidgetLock.qml"
+        chmod +x "$SHARE_DIR/widget-lock"
+    fi
+    mkdir -p "$(dirname "$BIN_LINK")"
+    ln -sf "$SHARE_DIR/widget-lock" "$BIN_LINK"
+
+    # Re-check at every login, before plasmashell starts, so a Plasma update
+    # never leaves an outdated copy of the desktop in place.
+    mkdir -p "$(dirname "$ENV_HOOK")"
+    cat > "$ENV_HOOK" <<HOOK
+# Added by plasma-widget-lock: keep the desktop override in sync with Plasma updates.
+[ -x "$SHARE_DIR/widget-lock" ] && "$SHARE_DIR/widget-lock" sync --quiet >/dev/null 2>&1 || true
+HOOK
+
+    cmd_sync 1 >/dev/null
+    log "Installed. Right-click any desktop widget and choose \"Lock Position\"."
+    [ "${NO_RESTART:-0}" = 1 ] || restart_plasmashell
+}
+
+cmd_uninstall() {
+    remove_override
+    rm -f "$ENV_HOOK" "$BIN_LINK"
+    rm -rf "$SHARE_DIR"
+    log "Uninstalled. Lock settings stay in your Plasma config but are ignored."
+    [ "${NO_RESTART:-0}" = 1 ] || restart_plasmashell
+}
+
+cmd_status() {
+    local sys
+    sys="$(find_system_pkg || echo 'not found')"
+    echo "stock desktop package: $sys"
+    if [ -f "$STAMP_FILE" ]; then
+        echo "override: installed at $OVERRIDE_DIR"
+        local qml
+        if qml="$(find_widgetlock_qml)" && [ "$sys" != "not found" ] \
+            && [ "$(cat "$STAMP_FILE")" = "$(compute_stamp "$sys" "$qml")" ]; then
+            echo "state: up to date"
+        else
+            echo "state: out of date (run: widget-lock sync, then restart plasmashell)"
+        fi
+    else
+        echo "override: not installed"
+    fi
+    [ -f "$ENV_HOOK" ] && echo "login hook: $ENV_HOOK" || echo "login hook: missing"
+}
+
+usage() {
+    cat <<USAGE
+Usage: widget-lock <command>
+
+  install     Install (or reinstall) and restart plasmashell
+  uninstall   Remove everything and restart plasmashell
+  sync        Rebuild the desktop override if Plasma changed (runs at login)
+  status      Show what is installed
+USAGE
+}
+
+main() {
+    local cmd="${1:-}"
+    shift || true
+    for a in "$@"; do [ "$a" = "--quiet" ] && QUIET=1; done
+    case "$cmd" in
+        install) cmd_install ;;
+        uninstall) cmd_uninstall ;;
+        sync)
+            local r
+            r="$(cmd_sync 0)" || return 1
+            if [ "$r" = updated ]; then
+                log "Desktop override rebuilt. Restart plasmashell (or log out and in) to load it."
+            else
+                log "Already up to date."
+            fi
+            ;;
+        status) cmd_status ;;
+        -h|--help|help|"") usage ;;
+        *) usage; return 1 ;;
+    esac
+}
+
+main "$@"
