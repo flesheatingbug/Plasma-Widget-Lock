@@ -8,6 +8,13 @@ and typing into it all work as before. Choose **Unlock Position** to free it aga
 
 While the desktop is in Edit Mode, locked widgets show a small lock badge.
 
+Locked widgets also stay put across reboots. Plasma rearranges the desktop at
+login, and another widget growing or a screen size that is briefly wrong can
+push a widget somewhere else. Widget Lock remembers where each locked widget
+was when you locked it (per screen resolution) and puts it back once the
+desktop has settled, nudging any unlocked widget that took its place to the
+nearest free spot.
+
 ## Turning it on and off
 
 Open **System Settings > Window Management > KWin Scripts** and tick or untick

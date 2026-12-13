@@ -29,17 +29,97 @@ Item {
     FakeApplet { id: appletA; contextualActions: [ OwnAction {} ] }
     FakeApplet { id: appletB }
 
-    CLM.ItemContainer {
-        id: containerA
-        editModeCondition: root.containmentImmutable ? CLM.ItemContainer.Locked : CLM.ItemContainer.AfterPressAndHold
-        applet: QtObject { property QtObject plasmoid: appletA }
-        WidgetLock { id: lockA; container: containerA }
+    CLM.AppletsLayout {
+        id: theLayout
+
+        CLM.ItemContainer {
+            id: containerA
+            x: 0; y: 0
+            editModeCondition: root.containmentImmutable ? CLM.ItemContainer.Locked : CLM.ItemContainer.AfterPressAndHold
+            applet: QtObject { property QtObject plasmoid: appletA }
+            WidgetLock { id: lockA; container: containerA; settleDelay: 40; animationDelay: 20; adoptDelay: 150 }
+        }
+        CLM.ItemContainer {
+            id: containerB
+            x: 300; y: 0
+            editModeCondition: root.containmentImmutable ? CLM.ItemContainer.Locked : CLM.ItemContainer.AfterPressAndHold
+            applet: QtObject { property QtObject plasmoid: appletB }
+            WidgetLock { id: lockB; container: containerB; settleDelay: 40; animationDelay: 20; adoptDelay: 150 }
+        }
+        // A widget without a lock (e.g. one that grew at login).
+        CLM.ItemContainer {
+            id: containerC
+            x: 900; y: 0
+            editModeCondition: CLM.ItemContainer.AfterPressAndHold
+        }
     }
-    CLM.ItemContainer {
-        id: containerB
-        editModeCondition: root.containmentImmutable ? CLM.ItemContainer.Locked : CLM.ItemContainer.AfterPressAndHold
-        applet: QtObject { property QtObject plasmoid: appletB }
-        WidgetLock { id: lockB; container: containerB }
+
+    function later(ms, fn) {
+        const t = Qt.createQmlObject('import QtQuick; Timer { }', root);
+        t.interval = ms;
+        t.triggered.connect(() => {
+            t.destroy();
+            try { fn(); } catch (e) { console.log("FAIL exception:", e, e.stack); failures++; finish(); }
+        });
+        t.start();
+    }
+
+    function finish() {
+        console.log(failures === 0 ? "ALL PASSED" : failures + " FAILED");
+        Qt.exit(failures === 0 ? 0 : 1);
+    }
+
+    function pins() { return JSON.parse(Plasmoid.configuration.lockedPositions); }
+
+    // Locked widget B gets pushed away at "login"; it must come back.
+    function runPositionTests() {
+        check(lockB.locked, "B locked before position tests");
+        check(JSON.stringify(pins()["7"]) === '{"ItemGeometries-1920x1080":[300,0]}', "locking pins B's spot for this resolution");
+
+        // Plasma's relayout: C grows into B's spot, B is pushed to the right.
+        containerC.x = 300;
+        containerB.x = 700;
+        const savesBefore = theLayout.saveCount;
+        later(400, () => {
+            check(containerB.x === 300 && containerB.y === 0, "B put back on its pinned spot");
+            check(containerC.x >= 500, "unlocked C moved out of B's spot (x=" + containerC.x + ")");
+            check(theLayout.saveCount > savesBefore, "layout saved after restoring");
+            check(lockB.restoring === false, "restore finished");
+
+            // Unlocked A is never pulled back.
+            containerA.x = 50;
+            later(200, () => {
+                check(containerA.x === 50, "unlocked A stays where it was moved");
+
+                // While relayout is locked (screen still settling), wait.
+                theLayout.relayoutLock = true;
+                containerB.x = 650;
+                later(200, () => {
+                    check(containerB.x === 650, "no restore while Plasma's relayout lock is on");
+                    theLayout.relayoutLock = false;
+                    later(400, () => {
+                        check(containerB.x === 300, "restored once the relayout lock is released");
+
+                        // New resolution with no pin yet: adopt the spot once stable.
+                        theLayout.configKey = "ItemGeometries-2560x1440";
+                        containerB.x = 800;
+                        later(600, () => {
+                            check(JSON.stringify(pins()["7"]["ItemGeometries-2560x1440"]) === "[800,0]", "new resolution: stable spot gets pinned");
+                            check(JSON.stringify(pins()["7"]["ItemGeometries-1920x1080"]) === "[300,0]", "old resolution's pin kept");
+
+                            // Unlock drops B's pins.
+                            findLock(appletB.contextualActions).trigger();
+                            check(pins()["7"] === undefined, "unlock forgets B's pinned spots");
+                            containerB.x = 1000;
+                            later(200, () => {
+                                check(containerB.x === 1000, "unlocked B is free to move");
+                                finish();
+                            });
+                        });
+                    });
+                });
+            });
+        });
     }
 
     Timer { running: true; interval: 0; onTriggered: root.runAll() }
@@ -50,9 +130,10 @@ Item {
         } catch (e) {
             console.log("FAIL exception:", e, e.stack);
             failures++;
+            finish();
+            return;
         }
-        console.log(failures === 0 ? "ALL PASSED" : failures + " FAILED");
-        Qt.exit(failures === 0 ? 0 : 1);
+        runPositionTests();
     }
 
     function runTests() {
