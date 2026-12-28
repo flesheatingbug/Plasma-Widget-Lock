@@ -15,6 +15,16 @@ was when you locked it (per screen resolution) and puts it back once the
 desktop has settled, nudging any unlocked widget that took its place to the
 nearest free spot.
 
+To see what happened to a locked widget, check the plasmashell log:
+
+```sh
+journalctl --user -b -u plasma-plasmashell | grep WidgetLock
+```
+
+It records each lock and unlock, screen layout changes, when Plasma moved a
+locked widget and where it was put back, and when a spot is pinned for a new
+resolution.
+
 ## Turning it on and off
 
 Open **System Settings > Window Management > KWin Scripts** and tick or untick

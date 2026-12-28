@@ -84,6 +84,7 @@ Item {
             nextPins[appletKey] = {};
             nextPins[appletKey][layoutItem.configKey] = [Math.round(container.x), Math.round(container.y)];
         }
+        log((lock ? "locked and pinned at " : "unlocked at ") + where());
         writePins(nextPins);
         restoreAttempts = 0;
 
@@ -111,6 +112,19 @@ Item {
     property int restoreAttempts: 0
     property bool restoring: false
     property var displaced: []
+    property string loggedNoPinKey: ""
+
+    // Diagnostics go to the plasmashell journal:
+    //   journalctl --user -b -u plasma-plasmashell | grep WidgetLock
+    function log(msg: string): void {
+        const name = appletObject && appletObject.pluginName ? " (" + appletObject.pluginName + ")" : "";
+        console.warn("WidgetLock: widget " + appletKey + name + ": " + msg);
+    }
+
+    function where(): string {
+        return Math.round(container.x) + "," + Math.round(container.y) + " size " + Math.round(container.width) + "x" + Math.round(container.height)
+            + ", layout " + (layoutItem ? (layoutItem.configKey + " " + Math.round(layoutItem.width) + "x" + Math.round(layoutItem.height)) : "none");
+    }
 
     function readPins(): var {
         try {
@@ -154,6 +168,11 @@ Item {
         }
         const spot = pinnedSpot();
         if (!spot) {
+            if (loggedNoPinKey !== layoutItem.configKey) {
+                loggedNoPinKey = layoutItem.configKey;
+                log("no pinned spot for this resolution yet; pinning the current spot if it stays put for "
+                    + Math.round(adoptDelay / 1000) + "s. Now at " + where());
+            }
             adoptTimer.restart();
             return;
         }
@@ -164,13 +183,19 @@ Item {
         // Give up after a few tries (e.g. something we can't move is there),
         // until the next lock/unlock or resolution change.
         if (restoreAttempts >= 3) {
+            if (restoreAttempts === 3) {
+                restoreAttempts++;
+                log("could not get back to pinned spot " + spot[0] + "," + spot[1] + " after 3 tries; leaving it at " + where());
+            }
             return;
         }
         // Spot no longer fits on this screen: leave it where Plasma put it.
         if (spot[0] < 0 || spot[1] < 0 || spot[0] + container.width > layoutItem.width
                 || spot[1] + container.height > layoutItem.height) {
+            log("pinned spot " + spot[0] + "," + spot[1] + " doesn't fit the layout right now; waiting. Now at " + where());
             return;
         }
+        log("moved off its pinned spot " + spot[0] + "," + spot[1] + " by Plasma; putting it back. Now at " + where());
 
         restoreAttempts++;
         restoring = true;
@@ -201,6 +226,8 @@ Item {
         for (let i = 0; i < displaced.length; ++i) {
             layoutItem.positionItem(displaced[i]);
         }
+        log("back on its pinned spot: " + where()
+            + (displaced.length ? "; moved " + displaced.length + " unlocked widget(s) out of the way" : ""));
         displaced = [];
         layoutItem.save();
         doneRestoringTimer.restart();
@@ -236,6 +263,7 @@ Item {
             pins[widgetLock.appletKey] = pins[widgetLock.appletKey] || {};
             pins[widgetLock.appletKey][widgetLock.layoutItem.configKey] = [Math.round(widgetLock.container.x), Math.round(widgetLock.container.y)];
             widgetLock.writePins(pins);
+            widgetLock.log("pinned current spot for this resolution: " + widgetLock.where());
         }
     }
 
@@ -250,7 +278,11 @@ Item {
     Connections {
         target: widgetLock.layoutItem
         enabled: widgetLock.locked
-        function onConfigKeyChanged(): void { widgetLock.restoreAttempts = 0; settleTimer.restart(); }
+        function onConfigKeyChanged(): void {
+            widgetLock.restoreAttempts = 0;
+            widgetLock.log("screen layout changed: " + widgetLock.where());
+            settleTimer.restart();
+        }
         function onRelayoutLockChanged(): void { settleTimer.restart(); }
         function onWidthChanged(): void { settleTimer.restart(); }
         function onHeightChanged(): void { settleTimer.restart(); }

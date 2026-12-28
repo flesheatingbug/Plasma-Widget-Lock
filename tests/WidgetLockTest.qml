@@ -71,6 +71,31 @@ Item {
 
     function pins() { return JSON.parse(Plasmoid.configuration.lockedPositions); }
 
+    // Portrait screen (1080x1920) that briefly comes up landscape at login:
+    // Plasma moves the widget to fit the wrong size and keeps it there.
+    function runPortraitTest() {
+        theLayout.configKey = "ItemGeometries-1080x1920";
+        theLayout.width = 1080; theLayout.height = 1920;
+        containerA.x = 48; containerA.y = 1824; containerA.width = 992; containerA.height = 64;
+        findLock(appletA.contextualActions).trigger();
+        check(lockA.locked && JSON.stringify(pins()["5"]) === '{"ItemGeometries-1080x1920":[48,1824]}', "clock pinned on the portrait screen");
+
+        // Login: screen briefly landscape, Plasma squeezes the clock up.
+        theLayout.configKey = "ItemGeometries-1920x1080";
+        theLayout.width = 1920; theLayout.height = 1080;
+        containerA.y = 1000;
+        later(80, () => {
+            // Screen is portrait again, but the clock stays where Plasma put it.
+            theLayout.configKey = "ItemGeometries-1080x1920";
+            theLayout.width = 1080; theLayout.height = 1920;
+            later(500, () => {
+                check(containerA.x === 48 && containerA.y === 1824, "clock back at 48,1824 after the screen settles (y=" + containerA.y + ")");
+                check(pins()["5"]["ItemGeometries-1920x1080"] === undefined, "brief wrong resolution doesn't get a pin");
+                finish();
+            });
+        });
+    }
+
     // Locked widget B gets pushed away at "login"; it must come back.
     function runPositionTests() {
         check(lockB.locked, "B locked before position tests");
@@ -113,7 +138,7 @@ Item {
                             containerB.x = 1000;
                             later(200, () => {
                                 check(containerB.x === 1000, "unlocked B is free to move");
-                                finish();
+                                runPortraitTest();
                             });
                         });
                     });
