@@ -37,14 +37,14 @@ Item {
             x: 0; y: 0
             editModeCondition: root.containmentImmutable ? CLM.ItemContainer.Locked : CLM.ItemContainer.AfterPressAndHold
             applet: QtObject { property QtObject plasmoid: appletA }
-            WidgetLock { id: lockA; container: containerA; settleDelay: 40; animationDelay: 20; adoptDelay: 150 }
+            WidgetLock { id: lockA; container: containerA; settleDelay: 40; animationDelay: 20; adoptDelay: 150; retryDelay: 600 }
         }
         CLM.ItemContainer {
             id: containerB
             x: 300; y: 0
             editModeCondition: root.containmentImmutable ? CLM.ItemContainer.Locked : CLM.ItemContainer.AfterPressAndHold
             applet: QtObject { property QtObject plasmoid: appletB }
-            WidgetLock { id: lockB; container: containerB; settleDelay: 40; animationDelay: 20; adoptDelay: 150 }
+            WidgetLock { id: lockB; container: containerB; settleDelay: 40; animationDelay: 20; adoptDelay: 150; retryDelay: 600 }
         }
         // A widget without a lock (e.g. one that grew at login).
         CLM.ItemContainer {
@@ -91,6 +91,40 @@ Item {
             later(500, () => {
                 check(containerA.x === 48 && containerA.y === 1824, "clock back at 48,1824 after the screen settles (y=" + containerA.y + ")");
                 check(pins()["5"]["ItemGeometries-1920x1080"] === undefined, "brief wrong resolution doesn't get a pin");
+                runScreenSleepTest();
+            });
+        });
+    }
+
+    // Screens time out and wake while plasmashell keeps running: the screen
+    // keeps its resolution key but the desktop area shrinks for a while.
+    function runScreenSleepTest() {
+        theLayout.height = 1000;
+        containerA.y = 900;
+        later(300, () => {
+            check(containerA.y === 900, "screen asleep: spot doesn't fit, so wait instead of fighting Plasma");
+            theLayout.height = 1920;
+            later(400, () => {
+                check(containerA.x === 48 && containerA.y === 1824, "screens awake: clock back at 48,1824 (y=" + containerA.y + ")");
+                runGiveUpRetryTest();
+            });
+        });
+    }
+
+    // Another locked widget sits on the spot: give up after 3 tries, then
+    // try again later and succeed once the spot is free.
+    function runGiveUpRetryTest() {
+        containerB.x = 48; containerB.y = 1824; containerB.width = 200; containerB.height = 64;
+        findLock(appletB.contextualActions).trigger();
+        check(lockB.locked, "B locked on A's spot");
+        containerA.y = 1500;
+        later(500, () => {
+            check(!(containerA.x === 48 && containerA.y === 1824), "spot taken by a locked widget: A not forced onto it");
+            check(lockA.restoreAttempts > 3, "gave up after 3 tries");
+            findLock(appletB.contextualActions).trigger();
+            containerB.x = 1000; containerB.y = 0;
+            later(900, () => {
+                check(containerA.x === 48 && containerA.y === 1824, "retry later puts A back once the spot is free (" + containerA.x + "," + containerA.y + ")");
                 finish();
             });
         });

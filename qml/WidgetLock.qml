@@ -108,10 +108,12 @@ Item {
     property int settleDelay: 1500     // wait for Plasma's layout passes to finish
     property int animationDelay: 400   // the desktop animates x/y moves
     property int adoptDelay: 10000     // new resolution: pin the spot once it's been stable this long
+    property int retryDelay: 30000     // after giving up, try again this much later
 
     property int restoreAttempts: 0
     property bool restoring: false
     property var displaced: []
+    property int displacedCount: 0
     property string loggedNoPinKey: ""
 
     // Diagnostics go to the plasmashell journal:
@@ -185,7 +187,9 @@ Item {
         if (restoreAttempts >= 3) {
             if (restoreAttempts === 3) {
                 restoreAttempts++;
-                log("could not get back to pinned spot " + spot[0] + "," + spot[1] + " after 3 tries; leaving it at " + where());
+                log("could not get back to pinned spot " + spot[0] + "," + spot[1] + " after 3 tries; trying again in "
+                    + Math.round(retryDelay / 1000) + "s. Now at " + where());
+                retryTimer.restart();
             }
             return;
         }
@@ -195,7 +199,7 @@ Item {
             log("pinned spot " + spot[0] + "," + spot[1] + " doesn't fit the layout right now; waiting. Now at " + where());
             return;
         }
-        log("moved off its pinned spot " + spot[0] + "," + spot[1] + " by Plasma; putting it back. Now at " + where());
+        log("not on its pinned spot " + spot[0] + "," + spot[1] + "; putting it back (try " + (restoreAttempts + 1) + "). Now at " + where());
 
         restoreAttempts++;
         restoring = true;
@@ -219,6 +223,11 @@ Item {
         finishRestoreTimer.restart();
     }
 
+    function layoutChanged(): void {
+        restoreAttempts = 0;
+        settleTimer.restart();
+    }
+
     function finishRestore(): void {
         // The x/y animation has finished: claim the spot, then let the
         // displaced widgets find the nearest free space.
@@ -226,8 +235,7 @@ Item {
         for (let i = 0; i < displaced.length; ++i) {
             layoutItem.positionItem(displaced[i]);
         }
-        log("back on its pinned spot: " + where()
-            + (displaced.length ? "; moved " + displaced.length + " unlocked widget(s) out of the way" : ""));
+        displacedCount = displaced.length;
         displaced = [];
         layoutItem.save();
         doneRestoringTimer.restart();
@@ -247,8 +255,23 @@ Item {
         id: doneRestoringTimer
         interval: widgetLock.animationDelay
         onTriggered: {
+            const spot = widgetLock.pinnedSpot();
+            if (spot && Math.abs(widgetLock.container.x - spot[0]) < 1 && Math.abs(widgetLock.container.y - spot[1]) < 1) {
+                widgetLock.log("back on its pinned spot: " + widgetLock.where()
+                    + (widgetLock.displacedCount ? "; moved " + widgetLock.displacedCount + " unlocked widget(s) out of the way" : ""));
+            } else {
+                widgetLock.log("couldn't take its pinned spot (a locked widget or the screen edge is in the way); now at " + widgetLock.where());
+            }
             widgetLock.restoring = false;
             settleTimer.restart();
+        }
+    }
+    Timer {
+        id: retryTimer
+        interval: widgetLock.retryDelay
+        onTriggered: {
+            widgetLock.restoreAttempts = 0;
+            widgetLock.checkPosition();
         }
     }
     Timer {
@@ -283,9 +306,20 @@ Item {
             widgetLock.log("screen layout changed: " + widgetLock.where());
             settleTimer.restart();
         }
-        function onRelayoutLockChanged(): void { settleTimer.restart(); }
-        function onWidthChanged(): void { settleTimer.restart(); }
-        function onHeightChanged(): void { settleTimer.restart(); }
+        // Screens sleeping/waking, panels moving between screens and similar
+        // change the layout's size or lock it briefly: each is a fresh chance
+        // to put the widget back, so reset the retry count too.
+        function onRelayoutLockChanged(): void { widgetLock.layoutChanged(); }
+        function onWidthChanged(): void { widgetLock.layoutChanged(); }
+        function onHeightChanged(): void { widgetLock.layoutChanged(); }
+    }
+    Connections {
+        target: Plasmoid.containment
+        enabled: widgetLock.locked
+        function onScreenChanged(): void {
+            widgetLock.log("desktop moved to screen " + Plasmoid.containment.screen + ": " + widgetLock.where());
+            widgetLock.layoutChanged();
+        }
     }
 
     // Put our action into the widget's own right-click actions. The widget
@@ -307,6 +341,10 @@ Item {
 
     onAppletObjectChanged: ensureMenuEntry()
     Component.onCompleted: {
+        // One line per widget at startup, so an empty log can be told apart
+        // from "not installed".
+        log("Widget Lock loaded; " + (locked ? "locked" : (active ? "not locked" : "locking switched off"))
+            + (pinnedSpot() ? ", pinned at " + pinnedSpot()[0] + "," + pinnedSpot()[1] : "") + ". Now at " + where());
         ensureMenuEntry();
         kwinSwitch.refresh();
         settleTimer.restart();

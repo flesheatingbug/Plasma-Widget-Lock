@@ -21,9 +21,12 @@ To see what happened to a locked widget, check the plasmashell log:
 journalctl --user -b -u plasma-plasmashell | grep WidgetLock
 ```
 
-It records each lock and unlock, screen layout changes, when Plasma moved a
-locked widget and where it was put back, and when a spot is pinned for a new
-resolution.
+Every widget logs a "Widget Lock loaded" line when plasmashell starts, so if
+that search prints nothing at all, the lock isn't installed (run
+`widget-lock status`). After that it records each lock and unlock, screen
+layout changes (including screens sleeping and waking), when a locked widget
+was found off its spot and whether it was put back, and when a spot is pinned
+for a new resolution.
 
 ## Turning it on and off
 
